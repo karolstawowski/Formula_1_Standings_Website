@@ -4,6 +4,11 @@ on:
   push:
     branches:
       - master
+  # Rebuild weekly so the prerendered current-season pages pick up new results
+  # (Monday morning, after race weekends).
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
 
 jobs:
   build:
@@ -16,10 +21,21 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
+          node-version: 22
           cache: 'yarn'
 
+      # Finished seasons never change, so cached API responses let the
+      # prerender step skip ~230 requests (the API allows 500/hour).
+      # A new key per run saves the updated cache; restore-keys loads the latest.
+      - name: Cache API responses
+        uses: actions/cache@v4
+        with:
+          path: .cache/api
+          key: f1-api-${{ github.run_id }}
+          restore-keys: f1-api-
+
       - name: Install dependencies
-        run: yarn install
+        run: yarn install --frozen-lockfile
 
       - name: Build the app
         run: yarn build

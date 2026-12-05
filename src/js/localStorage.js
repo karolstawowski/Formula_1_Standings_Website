@@ -1,4 +1,4 @@
-import { API_URL } from './constants/apiUrl';
+import { fetchAllPages } from './api';
 import { dataLoadingScreen } from './dataLoadingScreen';
 
 const LOCALSTORAGE_KEY = 'f1';
@@ -26,15 +26,21 @@ const parseStorageData = (key) => {
   return data ? data[key] : null;
 };
 
-const updateDataInStorage = async (key, APIKey, darkTheme) => {
-  dataLoadingScreen(darkTheme);
-  const data = await fetch(API_URL + APIKey + '.json');
-  const jsonData = await data.json();
+const updateDataInStorage = async (key, APIKey, darkTheme, showLoading) => {
+  if (showLoading) dataLoadingScreen(darkTheme);
+  const jsonData = await fetchAllPages(APIKey);
   saveJSONToStorage(key, jsonData);
   return jsonData;
 };
 
-export const getDataFromStorage = async (queryId, APIKey, darkTheme) => {
+// `showLoading: false` keeps the current #main-content visible while fetching
+// (used on prerendered pages so the static table isn't replaced by a spinner).
+export const getDataFromStorage = async (
+  queryId,
+  APIKey,
+  darkTheme,
+  showLoading = true
+) => {
   const localStorageData = parseStorageData(queryId);
   if (localStorageData) {
     const lastUpdateDay = new Date(localStorageData.updateDate).getDate();
@@ -43,9 +49,9 @@ export const getDataFromStorage = async (queryId, APIKey, darkTheme) => {
     const todayDay = new Date().getDate();
     const todayMonth = new Date().getMonth() + 1;
     return lastUpdateDay != todayDay || lastUpdateMonth != todayMonth
-      ? updateDataInStorage(queryId, APIKey, darkTheme)
+      ? updateDataInStorage(queryId, APIKey, darkTheme, showLoading)
       : localStorageData.data;
   } else {
-    return updateDataInStorage(queryId, APIKey, darkTheme);
+    return updateDataInStorage(queryId, APIKey, darkTheme, showLoading);
   }
 };

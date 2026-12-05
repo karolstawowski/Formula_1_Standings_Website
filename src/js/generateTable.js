@@ -1,13 +1,32 @@
-import { getDrivers } from './getDrivers';
-import { getConstructors } from './getConstructors';
-import { getRaces } from './getRaces';
+import { getDataFromStorage } from './localStorage';
+import { TABS } from './tabs';
+import { mainContent } from './variables/documentElements';
 
-export function generateTable(selectedMainButton, year, language, isDarkTheme) {
-  if (selectedMainButton === 'races') {
-    getRaces(language, year, isDarkTheme);
-  } else if (selectedMainButton === 'driverChampionship') {
-    getDrivers(language, year, isDarkTheme);
-  } else if (selectedMainButton === 'constructorChampionship') {
-    getConstructors(language, year, isDarkTheme);
+// Incremented on every call so a slow response for an earlier selection
+// can't overwrite the table the user switched to afterwards.
+let latestRequest = 0;
+
+export async function generateTable(
+  selectedMainButton,
+  year,
+  language,
+  isDarkTheme,
+  { showLoading = true } = {}
+) {
+  const request = ++latestRequest;
+  const tab = TABS[selectedMainButton];
+
+  try {
+    const data = await getDataFromStorage(
+      tab.queryId(year),
+      tab.apiPath(year),
+      isDarkTheme,
+      showLoading
+    );
+    if (request !== latestRequest) return;
+    mainContent.innerHTML = tab.render(data, language, isDarkTheme);
+  } catch (error) {
+    // On a prerendered page with showLoading=false the static table stays.
+    console.error(error);
   }
 }

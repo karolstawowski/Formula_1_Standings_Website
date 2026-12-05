@@ -3,10 +3,12 @@
   "author": "Karol Stawowski",
   "private": true,
   "version": "1.0.0",
+  "type": "module",
   "license": "Apache-2.0",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node scripts/prerender.js",
+    "build:spa": "vite build",
     "preview": "vite preview",
     "prettier": "prettier --write ."
   },
