@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://karolstawowski.github.io/Formula_1_Standings_Website/sitemap.xml
