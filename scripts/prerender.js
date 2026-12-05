@@ -7,9 +7,17 @@
 // The client (src/js/main.js) picks the season/tab up from <body data-*>,
 // refreshes the table in the background and keeps the URL in sync.
 //
-// API responses are cached in .cache/api/. A season's cache entry is reused
-// only if it was fetched after that season ended (in a later calendar year),
-// so the current season is always fetched fresh.
+// Data sources, in order:
+// - data/seasons/ (committed): responses for finished seasons, i.e. fetched
+//   in a later calendar year than the season. They never change, so they are
+//   never refetched.
+// - The API, for the current season and any finished season missing from
+//   data/seasons/. A finished season fetched this way is saved to data/seasons/
+//   (commit it); the current season is saved to .cache/api/ (gitignored) for
+//   offline builds.
+//
+// The API is a free public service limited to 500 requests/hour. A normal
+// build makes ~3 requests. Set PRERENDER_OFFLINE=1 to make none.
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -19,7 +27,9 @@ import { FIRST_SEASON, TABS, pagePath, pageTitle } from '../src/js/tabs.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
+const SEASONS_DIR = path.join(ROOT, 'data', 'seasons');
 const CACHE_DIR = path.join(ROOT, '.cache', 'api');
+const OFFLINE = Boolean(process.env.PRERENDER_OFFLINE);
 
 // Absolute URL of the deployed site, used for canonical links and the sitemap.
 const SITE_URL = new URL(
@@ -29,14 +39,19 @@ const SITE_URL = new URL(
 
 const CURRENT_YEAR = new Date().getFullYear();
 
-// Jolpica allows bursts of 4 requests/s and 500 requests/hour.
-const MIN_REQUEST_INTERVAL_MS = 350;
-const MAX_RETRIES = 5;
+// Stay well under the API's sustained limit of 500 requests/hour.
+const MIN_REQUEST_INTERVAL_MS = 8000;
+// After a 429, wait at least this long (its Retry-After of 1s does not
+// reflect the hourly limit), and give up after a couple of attempts rather
+// than keep hitting a service that is refusing us.
+const MIN_RETRY_DELAY_MS = 60_000;
+const MAX_RETRIES = 2;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let lastRequestAt = 0;
 let requestCount = 0;
+const newSeasonFiles = [];
 
 async function getJson(url) {
   for (let attempt = 0; ; attempt++) {
@@ -55,29 +70,53 @@ async function getJson(url) {
     if (!retryable || attempt >= MAX_RETRIES) {
       throw new Error(`Request failed (${response.status}): ${url}`);
     }
-    const retryAfter = Number(response.headers.get('retry-after'));
-    const delay = retryAfter > 0 ? retryAfter * 1000 : 2000 * 2 ** attempt;
-    console.warn(`  ${response.status} for ${url}, retrying in ${delay}ms`);
+    const retryAfterMs = Number(response.headers.get('retry-after')) * 1000;
+    const delay = Math.max(
+      retryAfterMs || 0,
+      MIN_RETRY_DELAY_MS * (attempt + 1)
+    );
+    console.warn(
+      `\n  ${response.status} for ${url}, retrying in ${delay / 1000}s`
+    );
     await sleep(delay);
   }
 }
 
-async function getSeasonData(apiPath, year) {
-  const cacheFile = path.join(CACHE_DIR, apiPath.replace(/\//g, '_') + '.json');
+async function readEntry(file) {
   try {
-    const cached = JSON.parse(await readFile(cacheFile, 'utf8'));
-    if (new Date(cached.fetchedAt).getFullYear() > year) return cached.data;
+    return JSON.parse(await readFile(file, 'utf8'));
   } catch {
-    // No usable cache entry.
+    return null;
+  }
+}
+
+const isFinal = (entry, year) =>
+  entry && new Date(entry.fetchedAt).getFullYear() > year;
+
+async function getSeasonData(apiPath, year) {
+  const fileName = apiPath.replace(/\//g, '_') + '.json';
+  const seasonFile = path.join(SEASONS_DIR, fileName);
+  const cacheFile = path.join(CACHE_DIR, fileName);
+
+  const committed = await readEntry(seasonFile);
+  if (isFinal(committed, year)) return committed.data;
+
+  if (OFFLINE) {
+    const cached = committed ?? (await readEntry(cacheFile));
+    if (cached) return cached.data;
+    throw new Error(`PRERENDER_OFFLINE is set but no data for ${apiPath}`);
   }
 
-  const data = await fetchAllPages(apiPath, getJson);
-  await mkdir(CACHE_DIR, { recursive: true });
-  await writeFile(
-    cacheFile,
-    JSON.stringify({ fetchedAt: new Date().toISOString(), data })
-  );
-  return data;
+  const entry = {
+    fetchedAt: new Date().toISOString(),
+    data: await fetchAllPages(apiPath, getJson),
+  };
+  const final = isFinal(entry, year);
+  const target = final ? seasonFile : cacheFile;
+  await mkdir(path.dirname(target), { recursive: true });
+  await writeFile(target, JSON.stringify(entry));
+  if (final) newSeasonFiles.push(path.relative(ROOT, target));
+  return entry.data;
 }
 
 function hasItems(data) {
@@ -218,6 +257,12 @@ async function main() {
     `Wrote ${pageCount} season pages, index.html, sitemap.xml (${sitemapUrls.length} URLs) ` +
       `and robots.txt; made ${requestCount} API requests.`
   );
+  if (newSeasonFiles.length) {
+    console.log(
+      `New finished-season data, commit it so it is never fetched again:\n  ` +
+        newSeasonFiles.join('\n  ')
+    );
+  }
 }
 
 main().catch((error) => {

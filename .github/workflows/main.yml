@@ -24,16 +24,6 @@ jobs:
           node-version: 22
           cache: 'yarn'
 
-      # Finished seasons never change, so cached API responses let the
-      # prerender step skip ~230 requests (the API allows 500/hour).
-      # A new key per run saves the updated cache; restore-keys loads the latest.
-      - name: Cache API responses
-        uses: actions/cache@v4
-        with:
-          path: .cache/api
-          key: f1-api-${{ github.run_id }}
-          restore-keys: f1-api-
-
       - name: Install dependencies
         run: yarn install --frozen-lockfile
 
